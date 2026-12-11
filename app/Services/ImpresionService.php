@@ -1112,7 +1112,20 @@ class ImpresionService
                 $impresora = $t->impresora;
                 $bytes = base64_decode($t->contenido);
                 if ($impresora->tipo_impresion === 'star_raster') {
-                    $bytes = StarRaster::desdeEscPos($bytes, $impresora->ancho_caracteres);
+                    // Si no se puede convertir (falta la fuente o GD), ese trabajo queda con error
+                    // visible en «Impresiones con error» en vez de tumbar la cola entera sin avisar
+                    try {
+                        $bytes = StarRaster::desdeEscPos($bytes, $impresora->ancho_caracteres);
+                    } catch (\Throwable $e) {
+                        report($e);
+                        $t->intentos++;
+                        $t->estado = 'error';
+                        $t->error = mb_substr('El servidor no pudo preparar el ticket para la Star: ' . $e->getMessage(), 0, 500);
+                        $t->save();
+                        Cache::forget(self::CLAVE_TOMADO . $t->id);
+
+                        return null;
+                    }
                 }
 
                 return [
@@ -1123,7 +1136,7 @@ class ImpresionService
                     'puerto'    => (int) ($impresora->puerto ?: 9100),
                     'bytes'     => base64_encode($bytes),
                 ];
-            });
+            })->filter()->values();
         });
     }
 
