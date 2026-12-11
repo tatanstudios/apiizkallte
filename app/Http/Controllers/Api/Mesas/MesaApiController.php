@@ -74,6 +74,7 @@ class MesaApiController extends Controller
             'orden_id'     => $c->orden_id,
             'terminal'     => $c->orden->terminal->nombre,
             'terminal_tipo' => $c->orden->terminal->tipo,
+            'para_llevar'  => ImpresionService::paraLlevar($c->orden->terminal),
             // La cuenta ("Ticket 1", "Juan") cuando toda la comanda es de una sola, como en el ticket térmico
             'cuenta'       => ($cuentas = $c->items->pluck('ticket_id')->unique())->count() === 1
                 ? \App\Models\OrdenTicket::find($cuentas->first())?->nombre : null,
@@ -150,7 +151,8 @@ class MesaApiController extends Controller
     {
         $terminales = Terminal::with(['ordenAbierta.tickets', 'ordenAbierta.usuario:id,nombre',
             'ordenAbierta.items' => fn ($q) => $q->where('estado', '!=', 'cancelado')])
-            ->where('activo', true)->orderBy('orden')->orderBy('nombre')->get();
+            // Solo mesas: la terminal de venta rápida de cada caja es interna (se entra con «Venta rápida»)
+            ->where('activo', true)->where('tipo', 'mesa')->orderBy('orden')->orderBy('nombre')->get();
 
         return response()->json([
             'success'    => 1,
@@ -575,6 +577,24 @@ class MesaApiController extends Controller
         $orden = OrdenService::trasladar($orden, Terminal::find($datos['terminal_id']), $request->user());
 
         return response()->json(['success' => 1, 'message' => "Orden pasada a {$orden->terminal->nombre}", 'orden' => self::formatoOrden($orden)]);
+    }
+
+    // POST /mesas/tickets/{ticket}/mesa {terminal_id}: pasa solo esa cuenta a otra mesa
+    public function moverTicketAMesa(Request $request, OrdenTicket $ticket)
+    {
+        [$datos, $error] = $this->validar($request, ['terminal_id' => 'required|integer|exists:terminales,id']);
+        if ($error) return $error;
+
+        $destino = Terminal::find($datos['terminal_id']);
+        $origen = $ticket->orden;
+        $nueva = OrdenService::moverTicket($ticket, $destino, $request->user());
+
+        return response()->json([
+            'success' => 1,
+            'message' => "{$ticket->fresh()->nombre} pasó a {$destino->nombre}",
+            'orden'   => self::formatoOrden($origen->fresh()),
+            'destino' => ['orden_id' => $nueva->id, 'terminal_id' => $destino->id],
+        ]);
     }
 
     // POST /mesas/comandas/{comanda}/entregar

@@ -13,6 +13,7 @@ use App\Models\MetodoPago;
 use App\Models\Modificador;
 use App\Models\Orden;
 use App\Models\OrdenItem;
+use App\Models\OrdenTicket;
 use App\Models\Producto;
 use App\Models\Receta;
 use App\Models\ConfiguracionNegocio;
@@ -491,6 +492,12 @@ class MesasTest extends TestCase
         $this->assertStringNotContainsString('Sándwich', $tickets['barra']['texto']);
         $this->assertStringNotContainsString('Pan francés', $tickets['cocina']['texto'] . $tickets['barra']['texto']);
         $this->assertStringContainsString('Mesa: ', $tickets['barra']['texto']);
+        $this->assertStringNotContainsString('PARA LLEVAR', $tickets['barra']['texto']);
+        // Una terminal del mapa en la zona «Mostrador» (CAJA 1 como mesa) también es para llevar
+        $mesaMostrador = \App\Models\Terminal::find(\App\Models\Orden::find($orden)->terminal_id);
+        $this->assertFalse(\App\Services\ImpresionService::paraLlevar($mesaMostrador));
+        $mesaMostrador->zona = 'Mostrador';
+        $this->assertTrue(\App\Services\ImpresionService::paraLlevar($mesaMostrador));
         $this->assertStringContainsString('Ticket 1', $tickets['barra']['texto']);
         $this->assertStringContainsString('CANT  DESCRIPCIÓN', $tickets['barra']['texto']);
         $this->assertStringNotContainsString('Mesero:', $tickets['barra']['texto']); // igual al formato del negocio
@@ -700,6 +707,35 @@ class MesasTest extends TestCase
             ->assertJsonPath('orden.terminal.nombre', 'MESA 3');
     }
 
+    public function test_mover_una_cuenta_a_otra_mesa(): void
+    {
+        $this->actuarComo('cajero');
+        $orden = $this->abrir($this->mesa1)['id'];
+        $juan = $this->postJson("/api/mesas/ordenes/{$orden}/tickets", ['nombre' => 'Juan'])->assertCreated()->json('ticket_id');
+        $this->agregar($orden, [['producto_id' => $this->pan->id, 'cantidad' => 1]]);
+        $this->agregar($orden, [['producto_id' => $this->sandwich->id, 'cantidad' => 1]], $juan);
+        $this->postJson("/api/mesas/ordenes/{$orden}/enviar")->assertOk();
+        $mesa3 = Terminal::where('nombre', 'MESA 3')->first();
+
+        // Mesa libre: se abre su orden con la cuenta de Juan
+        $this->postJson("/api/mesas/tickets/{$juan}/mesa", ['terminal_id' => $mesa3->id])->assertOk()
+            ->assertJsonPath('message', 'Juan pasó a MESA 3');
+        $nueva = Orden::where('terminal_id', $mesa3->id)->where('estado', 'abierta')->first();
+        $this->assertNotNull($nueva);
+        $this->assertSame($nueva->id, OrdenItem::where('ticket_id', $juan)->value('orden_id'));
+        $this->assertSame(1, OrdenItem::where('orden_id', $orden)->count());            // el pan se queda
+        $this->assertSame(1, $nueva->tickets()->count());                               // sin «Ticket 1» vacío
+
+        // Ya es la única cuenta de MESA 3: se pasa la mesa completa, no la cuenta
+        $this->postJson("/api/mesas/tickets/{$juan}/mesa", ['terminal_id' => $this->mesa1->id])->assertStatus(422)
+            ->assertJsonPath('message', 'Es la única cuenta de la mesa: usa «Cambiar de mesa» para pasar la mesa completa');
+
+        // Mesa ocupada: la cuenta se suma a las suyas
+        $otra = $this->postJson("/api/mesas/ordenes/{$nueva->id}/tickets", ['nombre' => 'Ana'])->assertCreated()->json('ticket_id');
+        $this->postJson("/api/mesas/tickets/{$otra}/mesa", ['terminal_id' => $this->mesa1->id])->assertOk();
+        $this->assertSame($orden, OrdenTicket::find($otra)->orden_id);
+    }
+
     // ── Configuración y permisos ──────────────────────────────
 
     public function test_el_extra_con_insumo_lo_descuenta_al_cobrar_y_lo_devuelve_al_anular(): void
@@ -775,7 +811,8 @@ class MesasTest extends TestCase
         // La tablet manda la capacidad vacía como null: queda la de la base (4)
         $this->postJson('/api/mesas/config/terminales', ['nombre' => 'TERRAZA 2', 'tipo' => 'mesa', 'zona' => 'Terraza', 'capacidad' => null])->assertCreated();
         $this->assertSame(4, (int) \App\Models\Terminal::where('nombre', 'TERRAZA 2')->value('capacidad'));
-        $this->getJson('/api/mesas/config/terminales')->assertJsonFragment(['zonas' => ['Mostrador', 'Salón', 'Terraza']]);
+        $this->getJson('/api/mesas/config/terminales')->assertJsonFragment(['zonas' => ['Salón', 'Terraza']]) // la de venta rápida (zona Mostrador) no se lista
+            ->assertJsonMissing(['tipo' => 'caja']);
 
         $this->actuarComo('cajero');
         $this->getJson('/api/mesas/config/terminales')->assertStatus(403);
@@ -1042,6 +1079,25 @@ class MesasTest extends TestCase
         ]);
     }
 
+    public function test_la_caja_sin_terminal_de_mostrador_la_crea_sola(): void
+    {
+        $this->actuarComo('cajero');
+        Terminal::where('tipo', 'caja')->delete();
+
+        $this->getJson("/api/mostrador/pedidos?caja_id={$this->caja->id}")->assertOk();
+        $this->getJson("/api/mostrador/pedidos?caja_id={$this->caja->id}")->assertOk();
+
+        $terminales = Terminal::where('tipo', 'caja')->where('caja_id', $this->caja->id)->get();
+        $this->assertCount(1, $terminales);
+        $this->assertSame("Mostrador {$this->caja->nombre}", $terminales[0]->nombre);
+        $this->assertTrue($terminales[0]->activo);
+
+        // Desactivada a propósito: no se revive ni se crea otra
+        $terminales[0]->update(['activo' => false]);
+        $this->getJson("/api/mostrador/pedidos?caja_id={$this->caja->id}")->assertStatus(422);
+        $this->assertSame(1, Terminal::where('tipo', 'caja')->count());
+    }
+
     public function test_pedido_de_mostrador_envia_la_comanda_y_se_cobra_despues(): void
     {
         $transporte = $this->impresoraFalsa();
@@ -1058,6 +1114,7 @@ class MesasTest extends TestCase
         $this->assertCount(1, $transporte->enviados);
         $this->assertStringContainsString('Juan', $transporte->enviados[0]);
         $this->assertStringContainsString('#000001', $transporte->enviados[0]);
+        $this->assertStringContainsString('PARA LLEVAR', $transporte->enviados[0]);
 
         // Reintento del mismo envío: no duplica
         $this->pedidoMostrador('Juan', [['producto_id' => $this->sandwich->id, 'cantidad' => 1]], $uuid)->assertOk();
