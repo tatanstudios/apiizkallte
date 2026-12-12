@@ -564,7 +564,7 @@ class ImpresionService
         if ($venta->cliente?->documento) {
             $doc->parrafo("DUI/NIT: {$venta->cliente->documento}");
         }
-        $doc->parrafo('Dirección: ' . ($venta->cliente?->direccion ?: 'Ciudad'))
+        $doc->parrafo('Dirección: ' . ($venta->cliente?->direccion ?: 'Metapán'))
             ->linea("No. de Venta: {$venta->numero}");
         if ($venta->pedido?->tipo === 'especial') {
             $doc->linea("Pedido: {$venta->pedido->numero}");
@@ -616,6 +616,7 @@ class ImpresionService
             $doc->linea('Anticipo recibido: $ ' . $numero($venta->anticipo_aplicado))
                 ->linea('Pagado hoy: $ ' . $numero((float) $venta->total - (float) $venta->anticipo_aplicado));
         }
+        $doc->alinear('centro')->negrita()->linea('Propina NO Incluida')->normal();
 
         $doc->alinear('izquierda')
             ->linea('Total en letras:')
