@@ -637,9 +637,15 @@ class MesaApiController extends Controller
     }
 
     // POST /mesas/comandas/{comanda}/imprimir — reimpresión (sale marcada como COPIA)
+    // ticket_id: solo lo de esa cuenta («Ticket 1»), si la comanda llevó varias
     public function imprimirComanda(Request $request, Comanda $comanda)
     {
-        $trabajos = collect(ImpresionService::imprimirComanda($comanda, $request->user()->id, true));
+        $request->validate(['ticket_id' => 'nullable|integer']);
+        $ticketId = $request->integer('ticket_id') ?: null;
+        if ($ticketId && !$comanda->items()->where('ticket_id', $ticketId)->where('estado', '!=', 'cancelado')->exists()) {
+            return response()->json(['success' => 0, 'message' => 'Esta comanda no lleva productos de esa cuenta'], 422);
+        }
+        $trabajos = collect(ImpresionService::imprimirComanda($comanda, $request->user()->id, true, $ticketId));
         $errores = $trabajos->where('estado', 'error');
 
         return response()->json([

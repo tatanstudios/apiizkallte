@@ -125,11 +125,13 @@ class ImpresionService
      * impresora). Los extras y las notas van debajo de cada línea.
      * @return TrabajoImpresion[]
      */
-    public static function imprimirComanda(\App\Models\Comanda $comanda, ?int $usuarioId, bool $reimpresion = false): array
+    public static function imprimirComanda(\App\Models\Comanda $comanda, ?int $usuarioId, bool $reimpresion = false, ?int $ticketId = null): array
     {
         $comanda->loadMissing(['orden.terminal', 'area.impresora', 'usuario:id,nombre', 'items' => fn ($q) => $q->where('estado', '!=', 'cancelado')]);
+        // Con cuenta: solo lo de esa cuenta («Ticket 1»), aunque la comanda haya llevado varias
+        $deLaComanda = $comanda->items->when($ticketId, fn ($c) => $c->where('ticket_id', $ticketId))->values();
 
-        $items = $comanda->items->map(fn ($i) => [
+        $items = $deLaComanda->map(fn ($i) => [
             'producto_id' => $i->producto_id,
             'nombre'      => $i->nombreConPieza(), // «Soda · Pepsi»
             'cantidad'    => (float) $i->cantidad,
@@ -142,7 +144,7 @@ class ImpresionService
         }
 
         // La cuenta de la mesa ("Ticket 1") sale centrada, como en el formato del negocio
-        $cuentas = $comanda->items->pluck('ticket_id')->unique();
+        $cuentas = $deLaComanda->pluck('ticket_id')->unique();
         $cuenta = $cuentas->count() === 1 ? \App\Models\OrdenTicket::find($cuentas->first())?->nombre : null;
         $terminal = $comanda->orden->terminal;
 

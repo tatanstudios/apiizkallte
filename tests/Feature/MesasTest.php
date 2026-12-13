@@ -836,6 +836,30 @@ class MesasTest extends TestCase
         return $transporte;
     }
 
+    public function test_reimprimir_la_comanda_de_una_cuenta_saca_solo_lo_de_esa_cuenta(): void
+    {
+        $transporte = $this->impresoraFalsa();
+        $this->actuarComo('cajero');
+        $orden = $this->abrir($this->mesa1)['id'];
+        $juan = $this->postJson("/api/mesas/ordenes/{$orden}/tickets", ['nombre' => 'Juan'])->assertSuccessful()->json('ticket_id');
+        $this->agregar($orden, [['producto_id' => $this->sandwich->id, 'cantidad' => 1, 'notas' => 'para Ticket 1']])->assertOk();
+        $this->agregar($orden, [['producto_id' => $this->sandwich->id, 'cantidad' => 2, 'notas' => 'para Juan']], $juan)->assertOk();
+        $this->postJson("/api/mesas/ordenes/{$orden}/enviar")->assertOk();
+        $comanda = Comanda::first();
+        $transporte->enviados = [];
+
+        $this->postJson("/api/mesas/comandas/{$comanda->id}/imprimir", ['ticket_id' => $juan])->assertOk()->assertJsonPath('impreso', true);
+        $copia = implode("\n", $transporte->enviados);
+        $this->assertStringContainsString('para Juan', $copia);
+        $this->assertStringNotContainsString('para Ticket 1', $copia);
+        $this->assertStringContainsString('Juan', $copia);
+        $this->assertStringContainsString('COPIA', $copia);
+
+        // Una cuenta que no va en esa comanda no imprime nada
+        $otra = $this->postJson("/api/mesas/ordenes/{$orden}/tickets", ['nombre' => 'Ana'])->json('ticket_id');
+        $this->postJson("/api/mesas/comandas/{$comanda->id}/imprimir", ['ticket_id' => $otra])->assertStatus(422);
+    }
+
     public function test_enviar_solo_los_seleccionados_deja_lo_demas_sin_enviar(): void
     {
         $this->actuarComo('cajero');
