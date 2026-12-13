@@ -276,6 +276,10 @@ class OrdenService
             }
             $total = collect($porGrupo[$grupo->id] ?? [])->sum(fn ($o) => $pedidas[$o->id]);
             $minimo = max((int) $grupo->minimo, $grupo->obligatorio ? 1 : 0);
+            // Bloque «por pieza»: cada línea lleva una sola opción (2 Uva y 2 Pepsi llegan en dos líneas)
+            if ($grupo->por_pieza) {
+                $minimo = min($minimo, 1);
+            }
             if ($total < $minimo) {
                 throw new NegocioException($minimo === 1
                     ? "Elige «{$grupo->nombre}» para {$producto->nombre}"
@@ -463,7 +467,7 @@ class OrdenService
      * Quita un producto, todo o solo parte ($cantidad: 1 de 3 cafés). Si no se ha
      * enviado, se borra o se baja la cantidad. Si ya se envió a preparar, lo
      * cancelado queda como línea "cancelada" con motivo y autorización (PIN del
-     * administrador) y se avisa al área con un ticket CANCELADO.
+     * administrador). No se imprime ticket.
      * @return array|null ['items' => OrdenItem[] cancelados, 'autorizador' => Administrador] si hay que avisar a cocina
      */
     public static function quitarItem(OrdenItem $item, Administrador $usuario, ?string $motivo, ?float $cantidad = null): ?array

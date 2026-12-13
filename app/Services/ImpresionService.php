@@ -183,59 +183,6 @@ class ImpresionService
         };
     }
 
-    /**
-     * Aviso a cocina o barra de lo que se canceló después de enviarlo: un ticket
-     * "CANCELADO" por área, para que no lo preparen. Nunca frena la cancelación.
-     * @param \App\Models\OrdenItem[] $items
-     * @return TrabajoImpresion[]
-     */
-    public static function imprimirCancelacion(array $items, string $motivo, \App\Models\Administrador $usuario, \App\Models\Administrador $autorizador): array
-    {
-        $trabajos = [];
-        $enviados = collect($items)->filter(fn ($i) => $i->comanda_id);
-
-        foreach ($enviados->groupBy('comanda_id') as $grupo) {
-            $primero = $grupo->first();
-            $primero->loadMissing(['comanda.area.impresora', 'orden.terminal']);
-            $comanda = $primero->comanda;
-            $terminal = $primero->orden->terminal;
-
-            $lineas = $grupo->map(fn ($i) => [
-                'producto_id' => $i->producto_id,
-                'nombre'      => $i->nombre_producto,
-                'cantidad'    => (float) $i->cantidad,
-                'unidad'      => null,
-                'notas'       => self::notasDeItem($i),
-            ])->all();
-
-            $extra = array_values(array_filter([
-                "Mesero: {$usuario->nombre}",
-                $autorizador->id !== $usuario->id ? "Autorizó: {$autorizador->nombre}" : null,
-                "Motivo: {$motivo}",
-            ]));
-
-            try {
-                $impresora = self::impresoraDeArea($comanda->area) ?? self::impresoraDeTickets($terminal->caja_id);
-                if ($impresora) {
-                    $doc = self::comanda($lineas, $impresora, [
-                        'numero'    => $comanda->numero,
-                        'area'      => $comanda->area?->nombre,
-                        'lugar'     => self::lugar($terminal),
-                        'para_llevar' => self::paraLlevar($terminal),
-                        'extra'     => $extra,
-                        'cancelado' => true,
-                        'marca'     => 'CANCELADO',
-                    ]);
-                    $trabajos[] = self::enviar($impresora, $doc, 'comanda', 'comanda', $comanda->id, $usuario->id);
-                }
-            } catch (\Throwable $e) {
-                report($e);
-            }
-        }
-
-        return $trabajos;
-    }
-
     // Debajo de cada línea, una por renglón con "*": los extras, lo que no lleva y la nota
     private static function notasDeItem(\App\Models\OrdenItem $i): array
     {
@@ -583,12 +530,26 @@ class ImpresionService
 
         $doc->avanzar()->separador('=')->avanzar()
             ->negrita()->linea($fila('Cant', 'Descripción', 'Precio', 'Total'))->normal();
+        // El mismo producto con los mismos extras y precio va en un solo renglón con la cantidad sumada
+        // (2 × Sodas · Uva de un mesero + 1 de otro = 3 × Sodas · Uva). Lo que lleva descuento va aparte
+        $porRenglon = [];
         foreach ($venta->detalles as $d) {
+            [$nombre, $extras] = $d->partesTicket();
+            $clave = (float) $d->descuento > 0 ? "d{$d->id}"
+                : json_encode([$d->producto_id, $nombre, $extras, number_format((float) $d->precio_unitario, 2, '.', '')]);
+            if (isset($porRenglon[$clave])) {
+                $porRenglon[$clave]['cantidad'] += (float) $d->cantidad;
+                continue;
+            }
+            $porRenglon[$clave] = ['nombre' => $nombre, 'extras' => $extras, 'cantidad' => (float) $d->cantidad,
+                'precio' => (float) $d->precio_unitario, 'descuento' => (float) $d->descuento];
+        }
+        foreach ($porRenglon as $r) {
             // La descripción larga sigue en las líneas de abajo, en su misma columna
             // Con extras: el producto solo y cada extra en su renglón («* Leche»)
-            [$nombre, $extras] = $d->partesTicket();
+            ['nombre' => $nombre, 'extras' => $extras] = $r;
             $partes = explode("\n", wordwrap($nombre, max($cDesc - 1, 8), "\n", true));
-            $doc->linea($fila($numero($d->cantidad), array_shift($partes), $numero($d->precio_unitario), $numero((float) $d->cantidad * (float) $d->precio_unitario)));
+            $doc->linea($fila($numero($r['cantidad']), array_shift($partes), $numero($r['precio']), $numero($r['cantidad'] * $r['precio'])));
             foreach ($partes as $resto) {
                 $doc->linea(str_repeat(' ', $cCant) . $resto);
             }
@@ -599,8 +560,8 @@ class ImpresionService
                     $doc->linea(str_repeat(' ', $cCant + 2) . $resto);
                 }
             }
-            if ((float) $d->descuento > 0) {
-                $doc->linea($fila('', 'Descuento', '', '-' . $numero($d->descuento)));
+            if ($r['descuento'] > 0) {
+                $doc->linea($fila('', 'Descuento', '', '-' . $numero($r['descuento'])));
             }
         }
 
