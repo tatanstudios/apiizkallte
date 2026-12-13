@@ -981,6 +981,10 @@ class MesasTest extends TestCase
         $uvaItem = OrdenItem::where('producto_id', $sodas->id)->get()->first(fn ($i) => $i->modificadores[0]['id'] === $uva);
         $this->assertEqualsWithDelta(1.50, (float) $uvaItem->precio_unitario, 0.001);
         $this->assertEqualsWithDelta(1.75, (float) OrdenItem::where('producto_id', $sodas->id)->where('id', '!=', $uvaItem->id)->value('precio_unitario'), 0.001);
+        // En comanda y ticket el sabor va con el nombre («Sodas · Uva»), no como extra con «*»
+        $this->assertSame('Sodas · Uva', $uvaItem->nombreConPieza());
+        $this->assertSame([], Modificador::extras($uvaItem->modificadores));
+        $this->assertSame('Sodas · Uva', $uvaItem->descripcion());
 
         // Otro mesero agrega 1 Uva más: va en su propia línea, pero en el ticket sale junta
         $this->actuarComo('mesero');
@@ -995,8 +999,10 @@ class MesasTest extends TestCase
         $impresora = Impresora::create(['alias' => 'Caja', 'conexion' => 'red', 'ip_impresora' => '192.168.1.60', 'puerto' => 9100,
             'tipo_impresion' => 'escpos', 'ancho_caracteres' => 48, 'uso' => 'ambos', 'activo' => true]);
         $ticket = mb_convert_encoding(\App\Services\ImpresionService::ticket($venta->fresh(), $impresora)->bytes(), 'UTF-8', 'CP850');
-        $this->assertSame(1, preg_match_all('/\b3\.00\s+Sodas\s+1\.50\s+4\.50/m', $ticket));
-        $this->assertSame(1, preg_match_all('/\b2\.00\s+Sodas\s+1\.75\s+3\.50/m', $ticket));
+        $this->assertSame(1, preg_match_all('/\b3\.00\s+Sodas · Uva\s+1\.50\s+4\.50/mu', $ticket));
+        $this->assertSame(1, preg_match_all('/\b2\.00\s+Sodas · Pepsi\s+1\.75\s+3\.50/mu', $ticket));
+        $this->assertStringNotContainsString('* Uva', $ticket);
+        $this->assertStringNotContainsString('* Pepsi', $ticket);
     }
 
     public function test_el_monitor_de_caja_lista_las_comandas_del_turno_con_filtros_y_las_reimprime(): void

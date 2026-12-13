@@ -92,9 +92,9 @@ class MesaApiController extends Controller
             'entregada_at' => $c->entregada_at?->format('Y-m-d H:i:s'),
             'items'        => $c->items->map(fn (OrdenItem $i) => [
                 'id'            => $i->id,
-                'nombre'        => $i->nombre_producto,
+                'nombre'        => $i->nombreConPieza(),
                 'cantidad'      => (float) $i->cantidad,
-                'modificadores' => \App\Models\Modificador::textos($i->modificadores),
+                'modificadores' => \App\Models\Modificador::extras($i->modificadores),
                 'notas'         => $i->notas,
                 'ajustes'       => $i->textoAjustes(),
                 'cancelado'     => $i->estado === 'cancelado',

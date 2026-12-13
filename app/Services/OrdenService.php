@@ -264,8 +264,9 @@ class OrdenService
                     ? "«{$opcion->nombre}» se pide una sola vez por {$producto->nombre}"
                     : "«{$opcion->nombre}»: máximo {$maximo} por {$producto->nombre}");
             }
+            // pieza: la opción va en el nombre («Soda · Pepsi»), no como extra
             $elegidos[] = ['id' => $opcion->id, 'grupo' => $grupo->nombre, 'opcion' => $opcion->nombre, 'precio' => (float) $opcion->precio]
-                + ($veces > 1 ? ['cantidad' => $veces] : []);
+                + ($veces > 1 ? ['cantidad' => $veces] : []) + ($grupo->por_pieza ? ['pieza' => true] : []);
             $extra += (float) $opcion->precio * $veces;
         }
 
@@ -819,7 +820,7 @@ class OrdenService
                     'precio_orden' => (float) $i->precio_unitario,
                     'nombre_orden' => $i->descripcion(),
                     // Para el ticket: el producto en su renglón y cada extra debajo («* Leche»)
-                    'extras_orden' => collect(Modificador::textos($i->modificadores))->merge($i->textoAjustes())->filter()->values()->all(),
+                    'extras_orden' => collect(Modificador::extras($i->modificadores))->merge($i->textoAjustes())->filter()->values()->all(),
                     'modificadores_orden' => Modificador::ids($i->modificadores),
                     'ajustes_orden'       => $i->factoresAjuste(),
                 ])->all(),

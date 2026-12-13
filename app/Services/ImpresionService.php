@@ -80,10 +80,10 @@ class ImpresionService
 
         if ($conComandas && !$copia) {
             $venta->loadMissing('detalles.producto:id,nombre');
-            // Con extras: el nombre solo del producto y cada extra en su renglón («* Leche»)
+            // Con extras: el nombre del producto («Soda · Pepsi» si es por pieza) y cada extra en su renglón («* Leche»)
             $trabajos = array_merge($trabajos, self::comandas($venta->detalles->map(fn ($d) => [
                 'producto_id' => $d->producto_id,
-                'nombre'      => $d->extras ? ($d->producto?->nombre ?? $d->nombre_producto) : $d->nombre_producto,
+                'nombre'      => $d->extras ? $d->partesTicket()[0] : $d->nombre_producto,
                 'cantidad'    => (float) $d->cantidad,
                 'unidad'      => $d->unidad,
                 'notas'       => $d->extras ?? [],
@@ -131,7 +131,7 @@ class ImpresionService
 
         $items = $comanda->items->map(fn ($i) => [
             'producto_id' => $i->producto_id,
-            'nombre'      => $i->nombre_producto,
+            'nombre'      => $i->nombreConPieza(), // «Soda · Pepsi»
             'cantidad'    => (float) $i->cantidad,
             'unidad'      => null,
             'notas'       => self::notasDeItem($i),
@@ -186,7 +186,7 @@ class ImpresionService
     // Debajo de cada línea, una por renglón con "*": los extras, lo que no lleva y la nota
     private static function notasDeItem(\App\Models\OrdenItem $i): array
     {
-        return collect(\App\Models\Modificador::textos($i->modificadores))
+        return collect(\App\Models\Modificador::extras($i->modificadores))
             ->merge($i->textoAjustes())
             ->when($i->notas, fn ($c) => $c->push($i->notas))->values()->all();
     }
@@ -223,9 +223,9 @@ class ImpresionService
             $cantidad = rtrim(rtrim(number_format((float) $i->cantidad, 3, '.', ''), '0'), '.');
             $subtotal = round((float) $i->cantidad * (float) $i->precio_unitario, 2);
             $total += $subtotal;
-            $doc->parrafo($i->nombre_producto);
-            // Extras y cambios debajo, un renglón cada uno con «*», como en la comanda
-            foreach ($i->modificadores ?? [] as $m) {
+            $doc->parrafo($i->nombreConPieza());
+            // Extras y cambios debajo, un renglón cada uno con «*», como en la comanda (la pieza ya va en el nombre)
+            foreach (array_filter($i->modificadores ?? [], fn ($m) => !\App\Models\Modificador::esPieza($m)) as $m) {
                 $veces = max(1, (int) ($m['cantidad'] ?? 1));
                 $doc->parrafo('  * ' . $m['opcion'] . ($veces > 1 ? " ×{$veces}" : '')
                     . ((float) ($m['precio'] ?? 0) > 0 ? ' (+' . $dinero((float) $m['precio'] * $veces) . ')' : ''));
