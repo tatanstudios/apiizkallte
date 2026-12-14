@@ -1027,6 +1027,14 @@ class MesasTest extends TestCase
         $this->assertSame(1, preg_match_all('/\b2\.00\s+Sodas · Pepsi\s+1\.75\s+3\.50/mu', $ticket));
         $this->assertStringNotContainsString('* Uva', $ticket);
         $this->assertStringNotContainsString('* Pepsi', $ticket);
+
+        // Corte X y cierre: un renglón por sabor, sin el total de «Sodas»
+        $productos = collect(\App\Services\CajaService::detalleTurno($venta->turno)['productos'])->keyBy('producto');
+        $this->assertEqualsWithDelta(3, $productos['Sodas · Uva']['cantidad'], 0.001);
+        $this->assertEqualsWithDelta(4.50, $productos['Sodas · Uva']['total'], 0.001);
+        $this->assertEqualsWithDelta(2, $productos['Sodas · Pepsi']['cantidad'], 0.001);
+        $this->assertEqualsWithDelta(3.50, $productos['Sodas · Pepsi']['total'], 0.001);
+        $this->assertFalse($productos->has('Sodas'));
     }
 
     public function test_el_monitor_de_caja_lista_las_comandas_del_turno_con_filtros_y_las_reimprime(): void
