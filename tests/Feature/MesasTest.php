@@ -1257,6 +1257,32 @@ class MesasTest extends TestCase
         $this->assertSame(1, Terminal::where('tipo', 'caja')->count());
     }
 
+    public function test_los_pedidos_de_mostrador_de_otra_caja_se_ven_y_se_cobran_desde_la_propia(): void
+    {
+        $this->impresoraFalsa();
+        $otra = \App\Models\Caja::create(['nombre' => 'Caja de Nicolle', 'activo' => true]);
+        $this->actuarComo('mesero');
+        $corona = $this->postJson('/api/mostrador/pedidos', [
+            'uuid' => (string) Str::uuid(), 'caja_id' => $otra->id, 'nombre' => 'Cliente 1',
+            'items' => [['producto_id' => $this->pan->id, 'cantidad' => 1]],
+        ])->assertCreated()->json('pedido');
+
+        $this->actuarComo('cajero');
+        $propio = $this->pedidoMostrador('Ana', [['producto_id' => $this->pan->id, 'cantidad' => 2]])->assertCreated()->json('pedido');
+        // Los de esta caja primero; el de la otra dice de qué caja es
+        $this->getJson("/api/mostrador/pedidos?caja_id={$this->caja->id}")->assertOk()->assertJsonCount(2, 'pedidos')
+            ->assertJsonPath('pedidos.0.nombre', 'Ana')->assertJsonPath('pedidos.0.propio', true)
+            ->assertJsonPath('pedidos.1.nombre', 'Cliente 1')->assertJsonPath('pedidos.1.propio', false)
+            ->assertJsonPath('pedidos.1.caja', 'Caja de Nicolle');
+
+        // Se le agrega algo y se cobra desde esta caja: la venta queda en la caja de quien cobra
+        $this->postJson("/api/mostrador/pedidos/{$corona['ticket_id']}/items", ['items' => [['producto_id' => $this->pan->id, 'cantidad' => 1]]])->assertOk();
+        $this->cobrar($corona['orden_id'], ['ticket_id' => $corona['ticket_id']], 10)->assertCreated();
+        $this->assertSame($this->caja->id, (int) Venta::latest('id')->value('caja_id'));
+        $this->getJson("/api/mostrador/pedidos?caja_id={$otra->id}")->assertJsonCount(1, 'pedidos')
+            ->assertJsonPath('pedidos.0.ticket_id', $propio['ticket_id'])->assertJsonPath('pedidos.0.propio', false);
+    }
+
     public function test_pedido_de_mostrador_envia_la_comanda_y_se_cobra_despues(): void
     {
         $transporte = $this->impresoraFalsa();
